@@ -1,13 +1,15 @@
 import { GestureRecognizer } from "@mediapipe/tasks-vision";
 import type { HandTrackingResult } from "../tracking/HandTracker";
+import type { NormalizedHand } from "../tracking/normalize";
 
 export interface OverlayRenderStats {
   detectionFps: number;
   procTimeMs: number;
+  primaryHand: NormalizedHand | null;
 }
 
 /**
- * Vẽ 21 điểm mốc bàn tay, các đoạn nối xương, thông số FPS và nhãn có sẵn lên canvas.
+ * Vẽ 21 điểm mốc bàn tay, các đoạn nối xương, thông số FPS, handScale và nhãn có sẵn lên canvas.
  * Áp dụng công thức lật gương x' = 1 - x để khớp với thẻ <video> đang lật CSS.
  */
 export function drawHandOverlay(
@@ -30,17 +32,21 @@ export function drawHandOverlay(
   ctx.stroke();
   ctx.restore();
 
+  const primaryIndex = stats.primaryHand?.handIndex ?? null;
+
   if (trackingResult) {
     trackingResult.hands.forEach((hand, handIndex) => {
+      const isPrimary = primaryIndex === handIndex;
       const points = hand.landmarks.map((lm) => ({
         x: (1 - lm.x) * width,
         y: lm.y * height,
       }));
 
-      // Vẽ các đoạn nối xương theo định nghĩa chính thức của MediaPipe
+      // Vẽ các đoạn nối xương; làm nổi bật bàn tay chính có handScale lớn nhất
       ctx.save();
-      ctx.strokeStyle = handIndex === 0 ? "#38bdf8" : "#f59e0b";
-      ctx.lineWidth = 3;
+      ctx.globalAlpha = isPrimary ? 1 : 0.45;
+      ctx.strokeStyle = isPrimary ? "#38bdf8" : "#94a3b8";
+      ctx.lineWidth = isPrimary ? 3 : 2;
       ctx.lineCap = "round";
 
       for (const connection of GestureRecognizer.HAND_CONNECTIONS) {
@@ -54,31 +60,30 @@ export function drawHandOverlay(
         ctx.lineTo(end.x, end.y);
         ctx.stroke();
       }
-      ctx.restore();
 
       // Vẽ 21 điểm mốc; đánh dấu nổi bật điểm 0 (cổ tay) và điểm 9 (gốc ngón giữa)
-      ctx.save();
       points.forEach((pt, idx) => {
         const isReferencePoint = idx === 0 || idx === 9;
         ctx.beginPath();
         ctx.arc(pt.x, pt.y, isReferencePoint ? 6 : 4, 0, Math.PI * 2);
-        ctx.fillStyle = isReferencePoint ? "#f43f5e" : "#22c55e";
+        ctx.fillStyle = isReferencePoint ? "#f43f5e" : isPrimary ? "#22c55e" : "#cbd5e1";
         ctx.fill();
         ctx.lineWidth = 1.5;
         ctx.strokeStyle = "#ffffff";
         ctx.stroke();
       });
-      ctx.restore();
 
-      // Vẽ nhãn cử chỉ có sẵn của MediaPipe gần cổ tay
+      // Vẽ nhãn bàn tay chính / phụ kèm nhãn MediaPipe và handScale
       const wrist = points[0];
       if (wrist) {
         const gestureText = hand.cannedGesture
           ? `${hand.cannedGesture.categoryName} (${Math.round(hand.cannedGesture.score * 100)}%)`
           : "None";
-        const label = `Tay #${handIndex + 1}: ${gestureText}`;
+        const rolePrefix = isPrimary && stats.primaryHand
+          ? `Chính [${Math.round(stats.primaryHand.handScale)}px]`
+          : `Phụ #${handIndex + 1} (bỏ qua)`;
+        const label = `${rolePrefix}: ${gestureText}`;
 
-        ctx.save();
         ctx.font = "600 14px system-ui, sans-serif";
         const textWidth = ctx.measureText(label).width;
         const boxW = textWidth + 16;
@@ -86,21 +91,22 @@ export function drawHandOverlay(
         const boxX = Math.min(Math.max(8, wrist.x - boxW / 2), width - boxW - 8);
         const boxY = Math.min(Math.max(8, wrist.y + 14), height - boxH - 8);
 
-        ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
+        ctx.fillStyle = isPrimary ? "rgba(15, 23, 42, 0.86)" : "rgba(51, 65, 85, 0.72)";
         ctx.beginPath();
         ctx.roundRect(boxX, boxY, boxW, boxH, 6);
         ctx.fill();
 
         ctx.fillStyle = "#f8fafc";
         ctx.fillText(label, boxX + 8, boxY + 18);
-        ctx.restore();
       }
+      ctx.restore();
     });
   }
 
   // Nhãn thông số hiệu năng góc trên trái
   const delegateText = trackingResult?.delegate ?? "--";
-  const badgeText = `Lật gương: BẬT | ${width}×${height} | ${Math.round(stats.detectionFps)} FPS | ${stats.procTimeMs.toFixed(1)} ms | ${delegateText}`;
+  const scaleText = stats.primaryHand ? `${Math.round(stats.primaryHand.handScale)} px` : "--";
+  const badgeText = `Lật gương: BẬT | ${width}×${height} | ${Math.round(stats.detectionFps)} FPS | ${stats.procTimeMs.toFixed(1)} ms | Scale: ${scaleText} | ${delegateText}`;
 
   ctx.save();
   ctx.font = "600 15px system-ui, sans-serif";

@@ -1,6 +1,7 @@
 import "./style.css";
 import { CameraService } from "./camera/CameraService";
 import { HandTracker, type HandTrackingResult } from "./tracking/HandTracker";
+import { selectPrimaryHand, type NormalizedHand } from "./tracking/normalize";
 import { drawHandOverlay } from "./ui/handOverlay";
 
 const appElement = document.querySelector<HTMLDivElement>("#app");
@@ -14,7 +15,7 @@ appElement.innerHTML = `
     <header class="app-header">
       <div>
         <h1>Điều khiển trình chiếu bằng cử chỉ tay (MediaPipe)</h1>
-        <p class="subtitle">Bước 3: Nhận diện 21 điểm mốc bàn tay (VIDEO mode) và nhãn có sẵn</p>
+        <p class="subtitle">Bước 4: Chuẩn hóa tọa độ lật gương và chọn bàn tay chính theo handScale</p>
       </div>
       <div class="status-group">
         <div class="status-pill" id="model-status" data-state="loading">
@@ -51,7 +52,7 @@ appElement.innerHTML = `
         <video id="webcam-video" playsinline muted></video>
         <canvas id="overlay-canvas"></canvas>
         <div class="camera-placeholder" id="camera-placeholder">
-          Nhấn <strong>"Bật webcam"</strong> để bắt đầu nhận diện 21 điểm mốc bàn tay.
+          Nhấn <strong>"Bật webcam"</strong> để bắt đầu nhận diện và chuẩn hóa bàn tay.
         </div>
       </div>
 
@@ -65,11 +66,11 @@ appElement.innerHTML = `
           <strong class="telemetry-value" id="metric-latency">-- ms</strong>
         </div>
         <div class="telemetry-item">
-          <span class="telemetry-label">Số bàn tay phát hiện</span>
-          <strong class="telemetry-value" id="metric-hands">0</strong>
+          <span class="telemetry-label">Số bàn tay / handScale chính</span>
+          <strong class="telemetry-value" id="metric-hands">0 | -- px</strong>
         </div>
         <div class="telemetry-item">
-          <span class="telemetry-label">Nhãn MediaPipe có sẵn</span>
+          <span class="telemetry-label">Nhãn MediaPipe (tay chính)</span>
           <strong class="telemetry-value" id="metric-canned">--</strong>
         </div>
       </div>
@@ -161,7 +162,10 @@ function syncCanvasSize(video: HTMLVideoElement, canvas: HTMLCanvasElement): voi
   }
 }
 
-function updateTelemetryUI(result: HandTrackingResult | null): void {
+function updateTelemetryUI(
+  result: HandTrackingResult | null,
+  primaryHand: NormalizedHand | null,
+): void {
   if (!metricFps || !metricLatency || !metricHands || !metricCanned) {
     return;
   }
@@ -169,28 +173,25 @@ function updateTelemetryUI(result: HandTrackingResult | null): void {
   if (!result) {
     metricFps.textContent = "0 FPS";
     metricLatency.textContent = "-- ms";
-    metricHands.textContent = "0";
+    metricHands.textContent = "0 | -- px";
     metricCanned.textContent = "--";
     return;
   }
 
   metricFps.textContent = `${Math.round(smoothedDetectionFps)} FPS`;
   metricLatency.textContent = `${smoothedProcMs.toFixed(1)} ms`;
-  metricHands.textContent = String(result.hands.length);
 
-  if (result.hands.length === 0) {
+  const scaleLabel = primaryHand ? `${Math.round(primaryHand.handScale)} px` : "-- px";
+  metricHands.textContent = `${result.hands.length} | ${scaleLabel}`;
+
+  if (!primaryHand) {
     metricCanned.textContent = "Không có bàn tay";
     return;
   }
 
-  const labelSummaries = result.hands.map((hand, idx) => {
-    const label = hand.cannedGesture
-      ? `${hand.cannedGesture.categoryName} (${Math.round(hand.cannedGesture.score * 100)}%)`
-      : "None";
-    return result.hands.length > 1 ? `#${idx + 1}: ${label}` : label;
-  });
-
-  metricCanned.textContent = labelSummaries.join(" | ");
+  metricCanned.textContent = primaryHand.cannedGesture
+    ? `${primaryHand.cannedGesture.categoryName} (${Math.round(primaryHand.cannedGesture.score * 100)}%)`
+    : "None";
 }
 
 function trackingLoop(now: number): void {
@@ -230,14 +231,24 @@ function trackingLoop(now: number): void {
         : smoothedProcMs * 0.85 + trackingResult.procTimeMs * 0.15;
   }
 
+  const primaryHand =
+    trackingResult && canvasElement.width > 0 && canvasElement.height > 0
+      ? selectPrimaryHand(
+          trackingResult.hands,
+          canvasElement.width,
+          canvasElement.height,
+        )
+      : null;
+
   if (ctx) {
     drawHandOverlay(ctx, canvasElement.width, canvasElement.height, trackingResult, {
       detectionFps: smoothedDetectionFps,
       procTimeMs: smoothedProcMs,
+      primaryHand,
     });
   }
 
-  updateTelemetryUI(trackingResult);
+  updateTelemetryUI(trackingResult, primaryHand);
   animationFrameId = window.requestAnimationFrame(trackingLoop);
 }
 
@@ -250,7 +261,7 @@ function stopTrackingLoop(): void {
   smoothedDetectionFps = 0;
   smoothedProcMs = 0;
   handTracker.resetFrameState();
-  updateTelemetryUI(null);
+  updateTelemetryUI(null, null);
 
   if (canvasElement) {
     const ctx = canvasElement.getContext("2d");
