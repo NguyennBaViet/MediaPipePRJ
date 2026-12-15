@@ -1,0 +1,27 @@
+{
+  "name": "mediapipe-hand-presentation",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Ứng dụng nhận diện bàn tay MediaPipe điều khiển trình chiếu không tiếp xúc và thực nghiệm đánh giá độ chính xác",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "setup:mediapipe": "tsx scripts/setup-mediapipe.ts"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "^1.4.0",
+    "reveal.js": "^6.0.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.3",
+    "vitest": "^5.1.2"
+  }
+}

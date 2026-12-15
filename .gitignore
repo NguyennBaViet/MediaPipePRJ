@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.vite/
+coverage/
+*.local
+.DS_Store
+Thumbs.db
+
+# Không đưa dữ liệu thu thập thực nghiệm thô của người tham gia lên Git
+data/*
+!data/.gitkeep
