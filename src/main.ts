@@ -5,6 +5,12 @@ import {
   formatStaticGestureLabelVi,
   type StaticGestureComparison,
 } from "./gesture/staticRules";
+import {
+  DEFAULT_SWIPE_PARAMS,
+  SwipeDetector,
+  type SwipeDirection,
+  type SwipeParams,
+} from "./gesture/swipeDetector";
 import { HandTracker, type HandTrackingResult } from "./tracking/HandTracker";
 import { selectPrimaryHand, type NormalizedHand } from "./tracking/normalize";
 import { drawHandOverlay } from "./ui/handOverlay";
@@ -20,7 +26,7 @@ appElement.innerHTML = `
     <header class="app-header">
       <div>
         <h1>Điều khiển trình chiếu bằng cử chỉ tay (MediaPipe)</h1>
-        <p class="subtitle">Bước 5: Nhận diện cử chỉ tĩnh theo quy tắc và đối chiếu nhãn MediaPipe</p>
+        <p class="subtitle">Bước 6: Phát hiện cử chỉ vuốt ngang (NEXT / PREVIOUS) bằng cửa sổ trượt cổ tay</p>
       </div>
       <div class="status-group">
         <div class="status-pill" id="model-status" data-state="loading">
@@ -42,12 +48,38 @@ appElement.innerHTML = `
         </button>
       </div>
 
-      <label class="device-picker" for="camera-select">
-        <span>Thiết bị camera:</span>
-        <select id="camera-select">
-          <option value="">Webcam mặc định</option>
-        </select>
-      </label>
+      <div class="toolbar-controls">
+        <label class="device-picker" for="num-hands-select">
+          <span>Theo dõi:</span>
+          <select id="num-hands-select">
+            <option value="1" selected>1 tay (FPS cao hơn)</option>
+            <option value="2">2 tay (lọc nhiều người)</option>
+          </select>
+        </label>
+
+        <label class="device-picker" for="swipe-preset-select">
+          <span>Ngưỡng vuốt:</span>
+          <select id="swipe-preset-select">
+            <option value="tuned" selected>Nhạy hơn cho ~10-15 FPS (550ms | 1.6 | 3.2)</option>
+            <option value="spec">Khởi đầu đề tài (400ms | 2.5 | 5.0)</option>
+          </select>
+        </label>
+
+        <label class="device-picker" for="resolution-select">
+          <span>Độ phân giải:</span>
+          <select id="resolution-select">
+            <option value="640x480" selected>640×480 (FPS cao - ít nhòe)</option>
+            <option value="1280x720">1280×720 (HD)</option>
+          </select>
+        </label>
+
+        <label class="device-picker" for="camera-select">
+          <span>Camera:</span>
+          <select id="camera-select">
+            <option value="">Webcam mặc định</option>
+          </select>
+        </label>
+      </div>
     </section>
 
     <p class="error-banner" id="camera-error" hidden></p>
@@ -57,7 +89,7 @@ appElement.innerHTML = `
         <video id="webcam-video" playsinline muted></video>
         <canvas id="overlay-canvas"></canvas>
         <div class="camera-placeholder" id="camera-placeholder">
-          Nhấn <strong>"Bật webcam"</strong> để kiểm tra cử chỉ tĩnh (xòe tay / nắm tay).
+          Nhấn <strong>"Bật webcam"</strong> để thử vuốt sang phải (NEXT) hoặc sang trái (PREVIOUS).
         </div>
       </div>
 
@@ -67,16 +99,16 @@ appElement.innerHTML = `
           <strong class="telemetry-value" id="metric-fps">0 FPS | -- ms</strong>
         </div>
         <div class="telemetry-item">
-          <span class="telemetry-label">Số bàn tay / handScale chính</span>
+          <span class="telemetry-label">Bàn tay / handScale chính</span>
           <strong class="telemetry-value" id="metric-hands">0 | -- px</strong>
         </div>
         <div class="telemetry-item">
-          <span class="telemetry-label">Cử chỉ tĩnh (Quy tắc)</span>
+          <span class="telemetry-label">Cử chỉ tĩnh (Quy tắc / MP)</span>
           <strong class="telemetry-value" id="metric-rule">--</strong>
         </div>
         <div class="telemetry-item">
-          <span class="telemetry-label">Nhãn MediaPipe (tay chính)</span>
-          <strong class="telemetry-value" id="metric-canned">--</strong>
+          <span class="telemetry-label">Vuốt gần nhất / Chẩn đoán cửa sổ</span>
+          <strong class="telemetry-value" id="metric-swipe">Chưa có | dist 0.0/2.5</strong>
         </div>
       </div>
 
@@ -92,6 +124,9 @@ appElement.innerHTML = `
 const startButton = document.querySelector<HTMLButtonElement>("#btn-start-camera");
 const stopButton = document.querySelector<HTMLButtonElement>("#btn-stop-camera");
 const cameraSelect = document.querySelector<HTMLSelectElement>("#camera-select");
+const resolutionSelect = document.querySelector<HTMLSelectElement>("#resolution-select");
+const numHandsSelect = document.querySelector<HTMLSelectElement>("#num-hands-select");
+const swipePresetSelect = document.querySelector<HTMLSelectElement>("#swipe-preset-select");
 const modelStatusBadge = document.querySelector<HTMLDivElement>("#model-status");
 const cameraStatusBadge = document.querySelector<HTMLDivElement>("#camera-status");
 const errorBanner = document.querySelector<HTMLParagraphElement>("#camera-error");
@@ -103,12 +138,15 @@ const cameraMetaElement = document.querySelector<HTMLDivElement>("#camera-meta")
 const metricFps = document.querySelector<HTMLElement>("#metric-fps");
 const metricHands = document.querySelector<HTMLElement>("#metric-hands");
 const metricRule = document.querySelector<HTMLElement>("#metric-rule");
-const metricCanned = document.querySelector<HTMLElement>("#metric-canned");
+const metricSwipe = document.querySelector<HTMLElement>("#metric-swipe");
 
 if (
   !startButton ||
   !stopButton ||
   !cameraSelect ||
+  !resolutionSelect ||
+  !numHandsSelect ||
+  !swipePresetSelect ||
   !modelStatusBadge ||
   !cameraStatusBadge ||
   !errorBanner ||
@@ -120,19 +158,42 @@ if (
   !metricFps ||
   !metricHands ||
   !metricRule ||
-  !metricCanned
+  !metricSwipe
 ) {
   throw new Error("Thiếu phần tử giao diện cần thiết.");
 }
 
 const cameraService = new CameraService();
 const handTracker = new HandTracker();
+const swipeDetector = new SwipeDetector();
 const MIN_CONFIDENCE = 0.5;
+const SWIPE_BADGE_TTL_MS = 1200;
+const TUNED_SWIPE_PARAMS: SwipeParams = {
+  swipeWindowMs: 550,
+  swipeMinDist: 1.6,
+  swipeMinSpeed: 3.2,
+  maxVerticalRatio: 0.5,
+  motionStartSpeed: 0.8,
+};
+
+function getActiveSwipeParams(): SwipeParams {
+  return swipePresetSelect?.value === "spec"
+    ? DEFAULT_SWIPE_PARAMS
+    : TUNED_SWIPE_PARAMS;
+}
 
 let animationFrameId: number | null = null;
 let lastDetectionTimestamp = 0;
 let smoothedDetectionFps = 0;
 let smoothedProcMs = 0;
+let lastSwipeLabel: SwipeDirection | null = null;
+let lastSwipeTimestamp = 0;
+let lastSwipeCount = 0;
+let peakInstantSpeed = 0;
+let peakSpeedTimestamp = 0;
+let peakWindowDist = 0;
+let peakWindowDistTimestamp = 0;
+let lastDiagnosticNote: string | null = null;
 
 function setPill(
   el: HTMLDivElement | null,
@@ -173,7 +234,7 @@ function updateTelemetryUI(
   primaryHand: NormalizedHand | null,
   comparison: StaticGestureComparison | null,
 ): void {
-  if (!metricFps || !metricHands || !metricRule || !metricCanned) {
+  if (!metricFps || !metricHands || !metricRule || !metricSwipe) {
     return;
   }
 
@@ -181,7 +242,7 @@ function updateTelemetryUI(
     metricFps.textContent = "0 FPS | -- ms";
     metricHands.textContent = "0 | -- px";
     metricRule.textContent = "--";
-    metricCanned.textContent = "--";
+    metricSwipe.textContent = "Chưa có | 0.0 scale/s";
     return;
   }
 
@@ -192,18 +253,15 @@ function updateTelemetryUI(
 
   if (!primaryHand || !comparison) {
     metricRule.textContent = "Không có bàn tay";
-    metricCanned.textContent = "Không có bàn tay";
-    return;
+  } else {
+    const mpRaw = comparison.mediaPipe.rawCategory ?? "None";
+    metricRule.textContent = `${formatStaticGestureLabelVi(comparison.ruleBased.gesture)} | MP: ${mpRaw}`;
   }
 
-  metricRule.textContent = `${formatStaticGestureLabelVi(comparison.ruleBased.gesture)} (${comparison.ruleBased.extendedCount}/4 ngón)`;
-
-  const mpRaw = comparison.mediaPipe.rawCategory;
-  const mpScore = comparison.mediaPipe.score;
-  metricCanned.textContent =
-    mpRaw && mpScore !== null
-      ? `${mpRaw} (${Math.round(mpScore * 100)}%)`
-      : "None";
+  const activeParams = getActiveSwipeParams();
+  const swipeText = lastSwipeLabel ? `${lastSwipeLabel} (#${lastSwipeCount})` : "Chưa có";
+  const detailText = `dist ${peakWindowDist.toFixed(2)}/${activeParams.swipeMinDist} | đỉnh ${peakInstantSpeed.toFixed(1)}/${activeParams.swipeMinSpeed} s/s${lastDiagnosticNote ? ` (${lastDiagnosticNote})` : ""}`;
+  metricSwipe.textContent = `${swipeText} | ${detailText}`;
 }
 
 function trackingLoop(now: number): void {
@@ -224,6 +282,19 @@ function trackingLoop(now: number): void {
     }
   }
 
+  const primaryHand =
+    trackingResult && canvasElement.width > 0 && canvasElement.height > 0
+      ? selectPrimaryHand(
+          trackingResult.hands,
+          canvasElement.width,
+          canvasElement.height,
+        )
+      : null;
+
+  const staticComparison = primaryHand
+    ? evaluateStaticGestures(primaryHand, MIN_CONFIDENCE)
+    : null;
+
   if (trackingResult && trackingResult.isNewFrame) {
     if (lastDetectionTimestamp > 0) {
       const deltaMs = now - lastDetectionTimestamp;
@@ -241,20 +312,41 @@ function trackingLoop(now: number): void {
       smoothedProcMs === 0
         ? trackingResult.procTimeMs
         : smoothedProcMs * 0.85 + trackingResult.procTimeMs * 0.15;
+
+    const swipeResult = swipeDetector.update(primaryHand, now, getActiveSwipeParams());
+    if (now - peakSpeedTimestamp > 2000 || swipeResult.instantSpeed >= peakInstantSpeed) {
+      peakInstantSpeed =
+        now - peakSpeedTimestamp > 2000
+          ? swipeResult.instantSpeed
+          : Math.max(peakInstantSpeed, swipeResult.instantSpeed);
+      if (swipeResult.instantSpeed >= peakInstantSpeed) {
+        peakSpeedTimestamp = now;
+      }
+    }
+    if (now - peakWindowDistTimestamp > 2000 || swipeResult.normalizedDistance >= peakWindowDist) {
+      peakWindowDist =
+        now - peakWindowDistTimestamp > 2000
+          ? swipeResult.normalizedDistance
+          : Math.max(peakWindowDist, swipeResult.normalizedDistance);
+      if (swipeResult.normalizedDistance >= peakWindowDist) {
+        peakWindowDistTimestamp = now;
+      }
+    }
+    if (swipeResult.normalizedDistance >= 0.4 && swipeResult.diagnosticNote) {
+      lastDiagnosticNote = swipeResult.diagnosticNote;
+    }
+    if (swipeResult.direction) {
+      lastSwipeLabel = swipeResult.direction;
+      lastSwipeTimestamp = now;
+      lastSwipeCount += 1;
+      lastDiagnosticNote = "Đạt ngưỡng!";
+    }
   }
 
-  const primaryHand =
-    trackingResult && canvasElement.width > 0 && canvasElement.height > 0
-      ? selectPrimaryHand(
-          trackingResult.hands,
-          canvasElement.width,
-          canvasElement.height,
-        )
+  const visibleSwipeBadge =
+    lastSwipeLabel && now - lastSwipeTimestamp <= SWIPE_BADGE_TTL_MS
+      ? lastSwipeLabel
       : null;
-
-  const staticComparison = primaryHand
-    ? evaluateStaticGestures(primaryHand, MIN_CONFIDENCE)
-    : null;
 
   if (ctx) {
     drawHandOverlay(ctx, canvasElement.width, canvasElement.height, trackingResult, {
@@ -262,6 +354,7 @@ function trackingLoop(now: number): void {
       procTimeMs: smoothedProcMs,
       primaryHand,
       staticComparison,
+      lastSwipeLabel: visibleSwipeBadge,
     });
   }
 
@@ -277,6 +370,15 @@ function stopTrackingLoop(): void {
   lastDetectionTimestamp = 0;
   smoothedDetectionFps = 0;
   smoothedProcMs = 0;
+  lastSwipeLabel = null;
+  lastSwipeTimestamp = 0;
+  lastSwipeCount = 0;
+  peakInstantSpeed = 0;
+  peakSpeedTimestamp = 0;
+  peakWindowDist = 0;
+  peakWindowDistTimestamp = 0;
+  lastDiagnosticNote = null;
+  swipeDetector.clear();
   handTracker.resetFrameState();
   updateTelemetryUI(null, null, null);
 
@@ -307,10 +409,11 @@ async function refreshDeviceList(selectedId?: string): Promise<void> {
 async function initializeModel(): Promise<void> {
   setPill(modelStatusBadge, "Đang tải mô hình MediaPipe...", "loading");
   try {
+    const selectedNumHands = Number(numHandsSelect?.value || "1") === 2 ? 2 : 1;
     const delegate = await handTracker.init({
       wasmBasePath: "/wasm",
       modelAssetPath: "/models/gesture_recognizer.task",
-      numHands: 2,
+      numHands: selectedNumHands,
       minConfidence: MIN_CONFIDENCE,
     });
     setPill(modelStatusBadge, `Mô hình sẵn sàng (${delegate})`, "active");
@@ -337,9 +440,12 @@ async function handleStartCamera(): Promise<void> {
 
   try {
     const selectedDeviceId = cameraSelect?.value || undefined;
+    const [resW, resH] = (resolutionSelect?.value || "640x480")
+      .split("x")
+      .map((val) => Number(val));
     const info = await cameraService.start(videoElement, {
-      width: 1280,
-      height: 720,
+      width: resW || 640,
+      height: resH || 480,
       frameRate: 30,
       deviceId: selectedDeviceId,
     });
@@ -405,6 +511,24 @@ cameraSelect.addEventListener("change", () => {
   if (cameraService.isRunning()) {
     void handleStartCamera();
   }
+});
+
+resolutionSelect.addEventListener("change", () => {
+  if (cameraService.isRunning()) {
+    void handleStartCamera();
+  }
+});
+
+numHandsSelect.addEventListener("change", () => {
+  const numHands = Number(numHandsSelect.value) === 2 ? 2 : 1;
+  void handTracker.setNumHands(numHands);
+});
+
+swipePresetSelect.addEventListener("change", () => {
+  swipeDetector.clear();
+  peakWindowDist = 0;
+  peakInstantSpeed = 0;
+  lastDiagnosticNote = null;
 });
 
 window.addEventListener("beforeunload", () => {

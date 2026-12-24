@@ -3,6 +3,7 @@ import {
   formatStaticGestureLabelVi,
   type StaticGestureComparison,
 } from "../gesture/staticRules";
+import type { SwipeDirection } from "../gesture/swipeDetector";
 import type { HandTrackingResult } from "../tracking/HandTracker";
 import type { NormalizedHand } from "../tracking/normalize";
 
@@ -11,10 +12,11 @@ export interface OverlayRenderStats {
   procTimeMs: number;
   primaryHand: NormalizedHand | null;
   staticComparison: StaticGestureComparison | null;
+  lastSwipeLabel: SwipeDirection | null;
 }
 
 /**
- * Vẽ 21 điểm mốc bàn tay, các đoạn nối xương, thông số FPS, handScale và cử chỉ tĩnh lên canvas.
+ * Vẽ 21 điểm mốc bàn tay, các đoạn nối xương, thông số FPS, handScale, cử chỉ tĩnh và hướng vuốt lên canvas.
  * Áp dụng công thức lật gương x' = 1 - x để khớp với thẻ <video> đang lật CSS.
  */
 export function drawHandOverlay(
@@ -129,4 +131,25 @@ export function drawHandOverlay(
   ctx.fillStyle = "#f8fafc";
   ctx.fillText(badgeText, 28, 38);
   ctx.restore();
+
+  // Hiển thị thông báo vuốt vừa nhận diện ở góc trên phải
+  if (stats.lastSwipeLabel) {
+    const swipeText =
+      stats.lastSwipeLabel === "NEXT" ? "VUỐT PHẢI → NEXT" : "← VUỐT TRÁI (PREVIOUS)";
+    ctx.save();
+    ctx.font = "700 16px system-ui, sans-serif";
+    const textWidth = ctx.measureText(swipeText).width;
+    const boxW = textWidth + 24;
+    ctx.fillStyle =
+      stats.lastSwipeLabel === "NEXT"
+        ? "rgba(22, 163, 74, 0.9)"
+        : "rgba(37, 99, 235, 0.9)";
+    ctx.beginPath();
+    ctx.roundRect(width - boxW - 16, 16, boxW, 36, 8);
+    ctx.fill();
+
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText(swipeText, width - boxW - 4, 40);
+    ctx.restore();
+  }
 }

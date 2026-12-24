@@ -94,6 +94,13 @@ body {
   gap: 10px;
 }
 
+.toolbar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
 .btn {
   padding: 8px 16px;
   border-radius: 8px;

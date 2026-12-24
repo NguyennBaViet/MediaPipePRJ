@@ -112,6 +112,18 @@ export class HandTracker {
   }
 
   /**
+   * Cập nhật số lượng bàn tay tối đa MediaPipe theo dõi (1 tay giúp giảm độ trễ khi chỉ có một người).
+   */
+  public async setNumHands(numHands: number): Promise<void> {
+    if (!this.recognizer) {
+      return;
+    }
+    await this.recognizer.setOptions({
+      numHands,
+    });
+  }
+
+  /**
    * Chạy nhận diện trên khung hình video hiện tại.
    * Trả về null nếu video chưa sẵn sàng có khung hình.
    */
