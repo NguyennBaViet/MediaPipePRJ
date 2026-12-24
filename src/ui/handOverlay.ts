@@ -1,4 +1,8 @@
 import { GestureRecognizer } from "@mediapipe/tasks-vision";
+import {
+  formatStaticGestureLabelVi,
+  type StaticGestureComparison,
+} from "../gesture/staticRules";
 import type { HandTrackingResult } from "../tracking/HandTracker";
 import type { NormalizedHand } from "../tracking/normalize";
 
@@ -6,10 +10,11 @@ export interface OverlayRenderStats {
   detectionFps: number;
   procTimeMs: number;
   primaryHand: NormalizedHand | null;
+  staticComparison: StaticGestureComparison | null;
 }
 
 /**
- * Vẽ 21 điểm mốc bàn tay, các đoạn nối xương, thông số FPS, handScale và nhãn có sẵn lên canvas.
+ * Vẽ 21 điểm mốc bàn tay, các đoạn nối xương, thông số FPS, handScale và cử chỉ tĩnh lên canvas.
  * Áp dụng công thức lật gương x' = 1 - x để khớp với thẻ <video> đang lật CSS.
  */
 export function drawHandOverlay(
@@ -73,16 +78,20 @@ export function drawHandOverlay(
         ctx.stroke();
       });
 
-      // Vẽ nhãn bàn tay chính / phụ kèm nhãn MediaPipe và handScale
+      // Vẽ nhãn bàn tay chính (hiển thị cả rule-based lẫn nhãn MediaPipe) hoặc phụ
       const wrist = points[0];
       if (wrist) {
-        const gestureText = hand.cannedGesture
+        const mpText = hand.cannedGesture
           ? `${hand.cannedGesture.categoryName} (${Math.round(hand.cannedGesture.score * 100)}%)`
           : "None";
-        const rolePrefix = isPrimary && stats.primaryHand
-          ? `Chính [${Math.round(stats.primaryHand.handScale)}px]`
-          : `Phụ #${handIndex + 1} (bỏ qua)`;
-        const label = `${rolePrefix}: ${gestureText}`;
+
+        let label = `Phụ #${handIndex + 1} (bỏ qua): ${mpText}`;
+        if (isPrimary && stats.primaryHand) {
+          const ruleText = stats.staticComparison
+            ? `${formatStaticGestureLabelVi(stats.staticComparison.ruleBased.gesture)} (${stats.staticComparison.ruleBased.extendedCount}/4)`
+            : "--";
+          label = `Chính [${Math.round(stats.primaryHand.handScale)}px] | Quy tắc: ${ruleText} | MP: ${mpText}`;
+        }
 
         ctx.font = "600 14px system-ui, sans-serif";
         const textWidth = ctx.measureText(label).width;

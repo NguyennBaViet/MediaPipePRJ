@@ -1,5 +1,10 @@
 import "./style.css";
 import { CameraService } from "./camera/CameraService";
+import {
+  evaluateStaticGestures,
+  formatStaticGestureLabelVi,
+  type StaticGestureComparison,
+} from "./gesture/staticRules";
 import { HandTracker, type HandTrackingResult } from "./tracking/HandTracker";
 import { selectPrimaryHand, type NormalizedHand } from "./tracking/normalize";
 import { drawHandOverlay } from "./ui/handOverlay";
@@ -15,7 +20,7 @@ appElement.innerHTML = `
     <header class="app-header">
       <div>
         <h1>Điều khiển trình chiếu bằng cử chỉ tay (MediaPipe)</h1>
-        <p class="subtitle">Bước 4: Chuẩn hóa tọa độ lật gương và chọn bàn tay chính theo handScale</p>
+        <p class="subtitle">Bước 5: Nhận diện cử chỉ tĩnh theo quy tắc và đối chiếu nhãn MediaPipe</p>
       </div>
       <div class="status-group">
         <div class="status-pill" id="model-status" data-state="loading">
@@ -52,22 +57,22 @@ appElement.innerHTML = `
         <video id="webcam-video" playsinline muted></video>
         <canvas id="overlay-canvas"></canvas>
         <div class="camera-placeholder" id="camera-placeholder">
-          Nhấn <strong>"Bật webcam"</strong> để bắt đầu nhận diện và chuẩn hóa bàn tay.
+          Nhấn <strong>"Bật webcam"</strong> để kiểm tra cử chỉ tĩnh (xòe tay / nắm tay).
         </div>
       </div>
 
       <div class="telemetry-grid" aria-label="Thông số nhận diện trực tiếp">
         <div class="telemetry-item">
-          <span class="telemetry-label">FPS nhận diện</span>
-          <strong class="telemetry-value" id="metric-fps">0 FPS</strong>
-        </div>
-        <div class="telemetry-item">
-          <span class="telemetry-label">Độ trễ xử lý khung hình</span>
-          <strong class="telemetry-value" id="metric-latency">-- ms</strong>
+          <span class="telemetry-label">FPS / Độ trễ xử lý</span>
+          <strong class="telemetry-value" id="metric-fps">0 FPS | -- ms</strong>
         </div>
         <div class="telemetry-item">
           <span class="telemetry-label">Số bàn tay / handScale chính</span>
           <strong class="telemetry-value" id="metric-hands">0 | -- px</strong>
+        </div>
+        <div class="telemetry-item">
+          <span class="telemetry-label">Cử chỉ tĩnh (Quy tắc)</span>
+          <strong class="telemetry-value" id="metric-rule">--</strong>
         </div>
         <div class="telemetry-item">
           <span class="telemetry-label">Nhãn MediaPipe (tay chính)</span>
@@ -96,8 +101,8 @@ const canvasElement = document.querySelector<HTMLCanvasElement>("#overlay-canvas
 const placeholderElement = document.querySelector<HTMLDivElement>("#camera-placeholder");
 const cameraMetaElement = document.querySelector<HTMLDivElement>("#camera-meta");
 const metricFps = document.querySelector<HTMLElement>("#metric-fps");
-const metricLatency = document.querySelector<HTMLElement>("#metric-latency");
 const metricHands = document.querySelector<HTMLElement>("#metric-hands");
+const metricRule = document.querySelector<HTMLElement>("#metric-rule");
 const metricCanned = document.querySelector<HTMLElement>("#metric-canned");
 
 if (
@@ -113,8 +118,8 @@ if (
   !placeholderElement ||
   !cameraMetaElement ||
   !metricFps ||
-  !metricLatency ||
   !metricHands ||
+  !metricRule ||
   !metricCanned
 ) {
   throw new Error("Thiếu phần tử giao diện cần thiết.");
@@ -122,6 +127,7 @@ if (
 
 const cameraService = new CameraService();
 const handTracker = new HandTracker();
+const MIN_CONFIDENCE = 0.5;
 
 let animationFrameId: number | null = null;
 let lastDetectionTimestamp = 0;
@@ -165,33 +171,39 @@ function syncCanvasSize(video: HTMLVideoElement, canvas: HTMLCanvasElement): voi
 function updateTelemetryUI(
   result: HandTrackingResult | null,
   primaryHand: NormalizedHand | null,
+  comparison: StaticGestureComparison | null,
 ): void {
-  if (!metricFps || !metricLatency || !metricHands || !metricCanned) {
+  if (!metricFps || !metricHands || !metricRule || !metricCanned) {
     return;
   }
 
   if (!result) {
-    metricFps.textContent = "0 FPS";
-    metricLatency.textContent = "-- ms";
+    metricFps.textContent = "0 FPS | -- ms";
     metricHands.textContent = "0 | -- px";
+    metricRule.textContent = "--";
     metricCanned.textContent = "--";
     return;
   }
 
-  metricFps.textContent = `${Math.round(smoothedDetectionFps)} FPS`;
-  metricLatency.textContent = `${smoothedProcMs.toFixed(1)} ms`;
+  metricFps.textContent = `${Math.round(smoothedDetectionFps)} FPS | ${smoothedProcMs.toFixed(1)} ms`;
 
   const scaleLabel = primaryHand ? `${Math.round(primaryHand.handScale)} px` : "-- px";
   metricHands.textContent = `${result.hands.length} | ${scaleLabel}`;
 
-  if (!primaryHand) {
+  if (!primaryHand || !comparison) {
+    metricRule.textContent = "Không có bàn tay";
     metricCanned.textContent = "Không có bàn tay";
     return;
   }
 
-  metricCanned.textContent = primaryHand.cannedGesture
-    ? `${primaryHand.cannedGesture.categoryName} (${Math.round(primaryHand.cannedGesture.score * 100)}%)`
-    : "None";
+  metricRule.textContent = `${formatStaticGestureLabelVi(comparison.ruleBased.gesture)} (${comparison.ruleBased.extendedCount}/4 ngón)`;
+
+  const mpRaw = comparison.mediaPipe.rawCategory;
+  const mpScore = comparison.mediaPipe.score;
+  metricCanned.textContent =
+    mpRaw && mpScore !== null
+      ? `${mpRaw} (${Math.round(mpScore * 100)}%)`
+      : "None";
 }
 
 function trackingLoop(now: number): void {
@@ -240,15 +252,20 @@ function trackingLoop(now: number): void {
         )
       : null;
 
+  const staticComparison = primaryHand
+    ? evaluateStaticGestures(primaryHand, MIN_CONFIDENCE)
+    : null;
+
   if (ctx) {
     drawHandOverlay(ctx, canvasElement.width, canvasElement.height, trackingResult, {
       detectionFps: smoothedDetectionFps,
       procTimeMs: smoothedProcMs,
       primaryHand,
+      staticComparison,
     });
   }
 
-  updateTelemetryUI(trackingResult, primaryHand);
+  updateTelemetryUI(trackingResult, primaryHand, staticComparison);
   animationFrameId = window.requestAnimationFrame(trackingLoop);
 }
 
@@ -261,7 +278,7 @@ function stopTrackingLoop(): void {
   smoothedDetectionFps = 0;
   smoothedProcMs = 0;
   handTracker.resetFrameState();
-  updateTelemetryUI(null, null);
+  updateTelemetryUI(null, null, null);
 
   if (canvasElement) {
     const ctx = canvasElement.getContext("2d");
@@ -294,7 +311,7 @@ async function initializeModel(): Promise<void> {
       wasmBasePath: "/wasm",
       modelAssetPath: "/models/gesture_recognizer.task",
       numHands: 2,
-      minConfidence: 0.5,
+      minConfidence: MIN_CONFIDENCE,
     });
     setPill(modelStatusBadge, `Mô hình sẵn sàng (${delegate})`, "active");
     if (startButton) {
