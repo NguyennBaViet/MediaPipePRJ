@@ -77,6 +77,16 @@ body {
   color: #991b1b;
 }
 
+.status-pill[data-state="locked"] {
+  background: #e2e8f0;
+  color: #1e293b;
+}
+
+.status-pill[data-state="armed"] {
+  background: #dcfce7;
+  color: #166534;
+}
+
 .toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -131,6 +141,15 @@ body {
 
 .btn-secondary:hover:not(:disabled) {
   background: #cbd5e1;
+}
+
+.btn-warning {
+  background: #f59e0b;
+  color: #ffffff;
+}
+
+.btn-warning:hover:not(:disabled) {
+  background: #d97706;
 }
 
 .device-picker {
